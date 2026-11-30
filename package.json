@@ -1,0 +1,63 @@
+{
+  "name": "dsh-app-restart",
+  "version": "0.1.0",
+  "description": "Restart the DeepSeek Harness desktop app from a Session-header button — no tray menu in the bottom-right corner.",
+  "type": "module",
+  "license": "MIT",
+  "author": "RayZan-J",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "dsh-bundle",
+    "restart",
+    "relaunch",
+    "desktop",
+    "electron"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RayZan-J/dsh-app-restart.git"
+  },
+  "homepage": "https://github.com/RayZan-J/dsh-app-restart#readme",
+  "bugs": {
+    "url": "https://github.com/RayZan-J/dsh-app-restart/issues"
+  },
+  "engines": {
+    "dsh": ">=0.2.0-rc.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "README.md",
+    "README.zh.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "icon.svg"
+  ],
+  "scripts": {
+    "publish:npm": "node scripts/publish-npm.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "App restart",
+    "description": "Adds a restart button to the Session header so a plugin change no longer needs the tray menu in the bottom-right corner of the screen.",
+    "detail": "docs/DETAIL.md"
+  }
+}
