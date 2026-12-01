@@ -12,10 +12,13 @@
  *   3. that helper waits, asks the shell to close, stops whatever remains of the
  *      same image, and starts the image again.
  *
- * The helper must outlive this process, so it is spawned into its own process
- * group and never targeted by the tree kill (`taskkill /T` would take it down
- * with us). Everything it needs is written under `%TEMP%/dsh-app-restart`,
- * including a log that survives the restart and explains what happened.
+ * The helper must outlive this process, which rules out a plain `spawn`: Node's
+ * `detached: true` sets DETACHED_PROCESS on Windows, and a console program
+ * started without a console exits immediately without running its script. It is
+ * therefore launched through `cmd /c start`, which gives it a console of its own
+ * and leaves it outside this process tree (`taskkill /T` would take it down with
+ * us). Everything it needs is written under `$DSH_HOME/app-restart`, including a
+ * log that survives the restart and explains what happened.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -35,27 +38,42 @@ const HELPER_DIRECTORY = 'app-restart'
  * Restart helper. Written in ASCII only: Windows PowerShell reads a UTF-8 file
  * without a byte-order mark as ANSI, so any non-ASCII byte could corrupt it.
  *
- * It is parameterised rather than generated per press so the script on disk can
- * be inspected, and so a failed restart leaves the exact command behind.
+ * The script is fixed; each press rewrites the `restart.json` beside it, so the
+ * file on disk always describes the restart that was actually requested.
  */
-const HELPER_SOURCE = String.raw`param(
-  [Parameter(Mandatory=$true)][int]$TargetProcessId,
-  [Parameter(Mandatory=$true)][string]$ExecutablePath,
-  [Parameter(Mandatory=$true)][string]$LogPath,
-  [switch]$NoRelaunch
-)
-$ErrorActionPreference = 'Continue'
+const HELPER_SOURCE = String.raw`# Restart helper for the DeepSeek Harness Desktop app. ASCII only: Windows
+# PowerShell reads a UTF-8 file without a byte-order mark as ANSI.
+#
+# It takes no arguments: everything it needs is in restart.json beside it. A spaced
+# image path cannot survive the cmd /c start launcher, which parses the command
+# line itself and splits a path whose last segment contains a space into two
+# arguments before PowerShell ever sees it.
+$ErrorActionPreference = 'SilentlyContinue'
+
+$root = $PSScriptRoot
+$configPath = Join-Path $root 'restart.json'
 
 function Write-Log([string]$Line) {
   $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
   Add-Content -LiteralPath $LogPath -Value ('[' + $stamp + '] ' + $Line) -Encoding utf8
 }
 
+$config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($null -eq $config) { exit 2 }
+$ExecutablePath = [string]$config.executable
+$LogPath = [string]$config.log
+$TargetProcessId = [int]$config.target
+$DryRun = [bool]$config.dryRun
+
+# The caller passes the image path with forward slashes; every process reports it
+# with backslashes, so compare one spelling only.
+$wantedPath = $ExecutablePath.Replace('/', '\')
+
 function Get-AppProcesses {
-  return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $ExecutablePath })
+  return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $wantedPath })
 }
 
-Write-Log ('restart requested: pid=' + $TargetProcessId + ' exe=' + $ExecutablePath)
+Write-Log ('restart requested: hint pid=' + $TargetProcessId + ' exe=' + $ExecutablePath)
 
 if (-not (Test-Path -LiteralPath $ExecutablePath)) {
   Write-Log 'aborted: the application image does not exist at that path'
@@ -65,26 +83,32 @@ if (-not (Test-Path -LiteralPath $ExecutablePath)) {
 # Let the page paint the "restarting" state before the socket goes away.
 Start-Sleep -Milliseconds 1200
 
-# The close request is only safe on a process this image actually owns: the shell
-# hands us its own parent, and a stale id may now belong to something else.
-$target = $null
-try { $target = Get-Process -Id $TargetProcessId -ErrorAction SilentlyContinue } catch { $target = $null }
-$targetPath = $null
-if ($null -ne $target) {
-  try { $targetPath = $target.Path } catch { $targetPath = $null }
+# The shell hands us its own parent, but the Host may sit below an intermediate
+# process, so that id is only a hint. The window belongs to the oldest process
+# carrying this image, and that is the one worth asking nicely first.
+$targets = Get-AppProcesses
+$hint = $null
+if ($TargetProcessId -gt 0) {
+  $candidate = Get-Process -Id $TargetProcessId -ErrorAction SilentlyContinue
+  if ($null -ne $candidate -and $candidate.Path -eq $ExecutablePath) { $hint = $candidate }
 }
+$closest = $null
+if ($targets.Count -gt 0) {
+  $closest = $targets | Sort-Object StartTime | Select-Object -First 1
+}
+if ($null -eq $closest) { $closest = $hint }
 
-if ($null -ne $target -and $targetPath -eq $ExecutablePath) {
-  Write-Log 'asking the application to close'
-  & taskkill.exe /PID $TargetProcessId 2>$null | Out-Null
+if ($null -ne $closest) {
+  Write-Log ('asking pid ' + $closest.Id + ' to close; ' + $targets.Count + ' process(es) carry this image')
+  & taskkill.exe /PID $closest.Id 2>$null | Out-Null
   # A shell that only hides its window on close never leaves the process table,
   # so this wait stays short: the force branch below is the normal path.
   for ($attempt = 0; $attempt -lt 8; $attempt++) {
     Start-Sleep -Milliseconds 350
-    if ($null -eq (Get-Process -Id $TargetProcessId -ErrorAction SilentlyContinue)) { break }
+    if ((Get-AppProcesses).Count -eq 0) { break }
   }
-} elseif ($null -ne $target) {
-  Write-Log 'the given pid is not the application; skipping the close request'
+} else {
+  Write-Log 'no running process carries this image; nothing to close'
 }
 
 $still = Get-AppProcesses
@@ -107,7 +131,7 @@ if ($still.Count -gt 0) {
   Start-Sleep -Milliseconds 1500
 }
 
-if ($NoRelaunch) {
+if ($DryRun) {
   Write-Log 'dry run: the application was not started again'
   exit 0
 }
@@ -128,6 +152,56 @@ for ($attempt = 0; $attempt -lt 20; $attempt++) {
 Write-Log 'the application did not come back; start it by hand'
 exit 4
 `
+
+/**
+ * Whether a request may restart the application.
+ *
+ * The Desktop shell serves its window from `dsh-app://app` and proxies the page's
+ * calls to this listener through `forwardWebRequest`, which deletes the `Origin`
+ * header before forwarding. A press made in the app therefore carries no origin
+ * at all, and refusing that was the defect this function fixes. An absent origin
+ * is still safe: a page of another origin cannot reach this handler without the
+ * guard header, and that header forces a CORS preflight this route never answers.
+ * When an origin is present it must name this Host.
+ * @param origin - the request's `origin` header, if any.
+ * @param expected - the origin this Host is bound to, or null while unknown.
+ * @returns whether the press may proceed.
+ */
+function acceptsOrigin(origin, expected) {
+  if (origin === undefined || origin === null || origin === '') return true
+  if (expected === null) return true
+  if (origin === 'dsh-app://app') return true
+  return sameApplicationOrigin(origin, expected)
+}
+
+/**
+ * Compare two origins the way the shell itself does: the loopback spellings of
+ * one bound address are the same application, anything else must match exactly.
+ * @param origin - the origin the page claims.
+ * @param expected - the origin this Host is bound to.
+ * @returns whether both name this Host.
+ */
+function sameApplicationOrigin(origin, expected) {
+  let page = null
+  let host = null
+  try {
+    page = new URL(origin)
+    host = new URL(expected)
+  } catch {
+    return false
+  }
+  if (page.protocol !== host.protocol || page.port !== host.port) return false
+  if (page.hostname === host.hostname) return true
+  return isLoopbackHostname(page.hostname) && isLoopbackHostname(host.hostname)
+}
+
+/**
+ * @param hostname - a URL hostname; IPv6 literals keep their brackets.
+ * @returns whether it names this machine's loopback interface.
+ */
+function isLoopbackHostname(hostname) {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
+}
 
 /**
  * Register the restart endpoint.
@@ -171,7 +245,7 @@ export function apply(ctx, _config) {
         return
       }
       const expected = registeredOrigin(ctx)
-      if (expected !== null && request.headers.origin !== expected) {
+      if (!acceptsOrigin(request.headers.origin, expected)) {
         sendJson(response, 403, {
           ok: false,
           error: 'cross-origin-restart',
@@ -194,12 +268,8 @@ export function apply(ctx, _config) {
         return
       }
       try {
-        const paths = writeHelper()
-        spawnHelper(paths.script, {
-          target: parent,
-          executable,
-          log: paths.log,
-        })
+        const paths = writeHelper({ target: parent, executable })
+        spawnHelper(paths.script)
       } catch (error) {
         note('error', `could not schedule the restart: ${describe(error)}`)
         sendJson(response, 500, {
@@ -268,7 +338,9 @@ function registeredOrigin(ctx) {
  */
 function desktopImage() {
   if (process.env.ELECTRON_RUN_AS_NODE !== '1') return null
-  const candidate = process.env.DSH_NODE_EXECUTABLE || process.execPath
+  // The shell publishes the image it launched this Host from; `execPath` is the
+  // same file, so it is only the fallback for a Host started another way.
+  const candidate = process.env.DSH_DESKTOP_NODE_EXECUTABLE || process.env.DSH_NODE_EXECUTABLE || process.execPath
   if (typeof candidate !== 'string' || !/\.exe$/i.test(candidate)) return null
   return existsSync(candidate) ? candidate : null
 }
@@ -278,10 +350,12 @@ function desktopImage() {
  * repeated press does not churn the file.
  * @returns the helper's script and log paths.
  */
-function writeHelper() {
+function writeHelper(settings) {
   const directory = helperDirectory()
   mkdirSync(directory, { recursive: true })
   const script = join(directory, 'restart.ps1')
+  const config = join(directory, 'restart.json')
+  const log = join(directory, 'restart.log')
   let current = null
   try {
     current = existsSync(script) ? readFileSync(script, 'utf8') : null
@@ -289,7 +363,10 @@ function writeHelper() {
     current = null
   }
   if (current !== HELPER_SOURCE) writeFileSync(script, HELPER_SOURCE, 'utf8')
-  return { script, log: join(directory, 'restart.log') }
+  // The helper reads this file instead of its command line; see HELPER_SOURCE.
+  const request = JSON.stringify({ target: settings.target, executable: settings.executable, log })
+  writeFileSync(config, `${request}\n`, 'utf8')
+  return { script, log }
 }
 
 /**
@@ -305,23 +382,34 @@ function helperDirectory() {
 }
 
 /**
- * Start the helper in its own process group and never wait for it: the app it
+ * Start the helper outside this process tree and never wait for it: the app it
  * stops is the one running this code.
+ *
+ * `start` is the only reliable detach here. `spawn(..., { detached: true })` makes
+ * Node pass DETACHED_PROCESS, and a console image launched without a console
+ * (powershell.exe included) exits at once without executing the script; a plain
+ * child is killed together with this process. `cmd /c start "" /min ...` gives the
+ * helper its own console and its own parent chain, so both the close and the
+ * relaunch survive the app going away.
  * @param script - helper path.
- * @param args - target process id, image path, and log path.
  */
-function spawnHelper(script, args) {
-  const child = spawn('powershell.exe', [
+function spawnHelper(script) {
+  const child = spawn('cmd.exe', [
+    '/d',
+    '/c',
+    'start',
+    '',
+    '/min',
+    'powershell.exe',
     '-NoProfile',
     '-NonInteractive',
     '-WindowStyle', 'Hidden',
     '-ExecutionPolicy', 'Bypass',
-    '-File', script,
-    '-TargetProcessId', String(args.target),
-    '-ExecutablePath', args.executable,
-    '-LogPath', args.log,
+    // A relative name, resolved against `cwd`: the launcher never has to quote a
+    // path, which is the one thing it gets wrong (see HELPER_SOURCE).
+    '-File', 'restart.ps1',
   ], {
-    detached: true,
+    detached: false,
     stdio: 'ignore',
     windowsHide: true,
     cwd: dirname(script),

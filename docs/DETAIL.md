@@ -26,10 +26,10 @@
 - **只在桌面 App 里有效**。`dsh web` 打开的页面没有外壳可重启，按钮会显示失败原因（`not-the-desktop-app`）。
 - 重启会结束当前页面与正在进行的轮次；会话记录、排队消息、草稿都在磁盘上，重开还在。
 - 「请 App 关闭」之后通常还是走强制结束：外壳只隐藏窗口时进程不会退出，所以正常路径是硬杀。写入磁盘的会话事件是逐条提交的，重启不会回滚已提交的部分。
-- 从反向代理域名或别的来源打开的页面会被拒绝（`cross-origin-restart`）。
-- 诊断日志：`$DSH_HOME/app-restart/restart.log`（本机 `D:\deepseek_data\app-restart\restart.log`），逐行记录请求、请关闭、强制结束、重新启动和失败原因。助手脚本 `restart.ps1` 在同一个目录，可以直接手动跑：
+- 从反向代理域名或别的来源打开的页面会被拒绝（`cross-origin-restart`）。桌面窗口本身不带 `Origin`：外壳用 `dsh-app://app` 提供页面，转发到宿主监听端口前会删掉这个头，所以「没有来源」是正常请求，必须放行。
+- 诊断日志：`$DSH_HOME/app-restart/restart.log`（本机 `D:\deepseek_data\app-restart\restart.log`），逐行记录请求、请关闭、强制结束、重新启动和失败原因。脚本 `restart.ps1` 和请求文件 `restart.json` 在同一个目录，可以直接手动跑：
   ```
-  powershell -NoProfile -ExecutionPolicy Bypass -File "$env:DSH_HOME\app-restart\restart.ps1" -TargetProcessId <pid> -ExecutablePath "D:\depseek\DeepSeek Harness.exe" -LogPath "$env:DSH_HOME\app-restart\restart.log"
+  powershell -NoProfile -ExecutionPolicy Bypass -File "$env:DSH_HOME\app-restart\restart.ps1"
   ```
 
 ## 和「刷新」的区别

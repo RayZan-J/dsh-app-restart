@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.1 — 2026-12-01
+
+Fixes the button never reaching the app.
+
+- **The press was refused as cross-origin in the desktop window.** The shell
+  serves the page from `dsh-app://app` and its request proxy deletes `Origin`
+  before forwarding to this listener, so a press from the app arrived with no
+  origin and the strict equality test rejected it (`cross-origin-restart`). An
+  absent origin is now accepted, `dsh-app://app` is accepted, and an origin that
+  is present still has to name this Host (the loopback spellings count as one).
+- **The helper never ran.** It was spawned with `detached: true`, which makes
+  Node pass `DETACHED_PROCESS`; a console image started without a console exits
+  at once without executing its script. It is now launched through
+  `cmd /c start`, which gives it a console and a parent chain of its own.
+- **A spaced image path was split by the launcher.** The helper takes no
+  arguments any more; the Host writes `restart.json` beside it and the script
+  reads that. `D:\depseek\DeepSeek Harness.exe` has a space in its last segment.
+- The image path is compared with one slash spelling, and the close request goes
+  to the oldest process carrying the image rather than to a parent id that may
+  name an intermediate process.
+- A refusal now shows the Host's explanation in the button tooltip instead of
+  only the error code.
+
 ## 0.1.0 — 2026-11-30
 
 First public release.

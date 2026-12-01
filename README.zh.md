@@ -28,8 +28,8 @@
 
 插件跑在外壳的 Node 宿主里，拿不到 `app.relaunch()`——父进程通道只接受它发起的关闭请求。所以这个插件从外面复现托盘那一项：
 
-1. 页面 `POST /app-restart/restart`，带 `x-app-restart` 头，且来源必须是宿主自己的地址；
-2. 宿主把 PowerShell 助手写到 `$DSH_HOME/app-restart/restart.ps1`，用独立进程组派出去——助手必须活得比自己长；
+1. 页面 `POST /app-restart/restart`，带 `x-app-restart` 头。桌面窗口本身不带 `Origin`：外壳用 `dsh-app://app` 提供页面，转发到宿主监听端口前会删掉这个头；
+2. 宿主把助手写到 `$DSH_HOME/app-restart/`（`restart.ps1` 加一份说明本次请求的 `restart.json`），用 `cmd /c start` 派出去——这样助手有自己的控制台和父链，活得比自己长；
 3. 助手等一会儿、请 App 关闭、把同一可执行镜像剩下的进程停掉，再启动一次；
 4. 每一步都追加到 `$DSH_HOME/app-restart/restart.log`。
 
@@ -38,11 +38,11 @@
 - **只对桌面 App 有效**。`dsh web` 打开的页面没有外壳可重启，按钮会显示 `not-the-desktop-app`，什么也不做。
 - 重启会结束当前页面和正在跑的轮次；会话记录、排队消息、草稿在磁盘上，重开还在。
 - 「请 App 关闭」通常还是落到强制结束：只隐藏窗口的外壳不会退出进程表。会话事件是逐条提交的，重启不会回滚已写入的部分。
-- 从反代域名打开的页面会被拒绝（`cross-origin-restart`），只有宿主自己的来源能重启它。
-- App 没回来就手动启动，日志会写明卡在哪一步。助手也可以手动跑：
+- 从反代域名打开的页面会被拒绝（`cross-origin-restart`）；只有宿主自己的来源，或桌面窗口那种不带来源的请求，能重启它。
+- App 没回来就手动启动，日志会写明卡在哪一步。助手也可以手动跑，参数由同目录的 `restart.json` 给出：
 
   ```
-  powershell -NoProfile -ExecutionPolicy Bypass -File "$env:DSH_HOME\app-restart\restart.ps1" -TargetProcessId <pid> -ExecutablePath "D:\depseek\DeepSeek Harness.exe" -LogPath "$env:DSH_HOME\app-restart\restart.log"
+  powershell -NoProfile -ExecutionPolicy Bypass -File "$env:DSH_HOME\app-restart\restart.ps1"
   ```
 
 ## 许可

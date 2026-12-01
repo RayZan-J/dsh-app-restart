@@ -160,6 +160,9 @@ window.__ModuleLoader__.load({
     function RestartButton() {
       const [phase, setPhase] = React.useState('idle')
       const [note, setNote] = React.useState(null)
+      // The Host explains a refusal in `detail`; it is too long for the pill, so
+      // it rides on the button's tooltip instead of being thrown away.
+      const [reason, setReason] = React.useState(null)
       const [, bumpLocale] = React.useState(0)
       const phaseRef = React.useRef('idle')
       const timerRef = React.useRef(null)
@@ -202,6 +205,7 @@ window.__ModuleLoader__.load({
         timerRef.current = setTimeout(() => {
           timerRef.current = null
           setNote(null)
+          setReason(null)
           moveTo('idle')
         }, milliseconds)
       }
@@ -227,12 +231,17 @@ window.__ModuleLoader__.load({
             const code = payload !== null && typeof payload.error === 'string'
               ? payload.error
               : `HTTP ${response.status}`
-            throw new Error(code)
+            const explanation = payload !== null && typeof payload.detail === 'string' ? payload.detail : ''
+            const refusal = new Error(code)
+            refusal.detail = explanation
+            throw refusal
           }
           // The Host is stopping now. Keep the working state until the page goes away.
         } catch (error) {
-          const reason = error instanceof Error ? error.message : String(error)
-          flash(`${words('button.failed')}: ${reason}`, FAILURE_MS, 'error')
+          const code = error instanceof Error ? error.message : String(error)
+          const explanation = error instanceof Error && typeof error.detail === 'string' ? error.detail : ''
+          setReason(explanation.length > 0 ? `${code} - ${explanation}` : null)
+          flash(`${words('button.failed')}: ${code}`, FAILURE_MS, 'error')
         }
       }
 
@@ -279,7 +288,7 @@ window.__ModuleLoader__.load({
           type: 'button',
           className: 'dqr-button',
           'data-phase': phase,
-          title: `${label} (${words('shortcut.hint')})`,
+          title: reason === null ? `${label} (${words('shortcut.hint')})` : reason,
           'aria-label': label,
           disabled: phase === 'working',
           onClick: press,
