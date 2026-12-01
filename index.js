@@ -138,18 +138,44 @@ if ($DryRun) {
 
 Start-Sleep -Milliseconds 500
 Write-Log 'starting the application again'
-Start-Process -FilePath $ExecutablePath -WorkingDirectory (Split-Path -Parent $ExecutablePath) -ErrorAction SilentlyContinue
-# The image takes a few seconds to appear; report the outcome only after it has
-# had the same budget the close request got.
-for ($attempt = 0; $attempt -lt 20; $attempt++) {
+
+# The Host runs with ELECTRON_RUN_AS_NODE=1 and this helper inherits its
+# environment. An Electron image started with that variable boots as a plain Node
+# process: no window, and it exits within a couple of seconds. Clearing it is the
+# difference between "the app came back" and "nothing happened".
+foreach ($name in @('ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE')) {
+  Remove-Item -LiteralPath ('Env:' + $name) -ErrorAction SilentlyContinue
+}
+
+$started = $null
+try {
+  $started = Start-Process -FilePath $ExecutablePath -WorkingDirectory (Split-Path -Parent $ExecutablePath) -PassThru -ErrorAction Stop
+  Write-Log ('start accepted, pid ' + $started.Id)
+} catch {
+  Write-Log ('the launch itself failed: ' + $_.Exception.Message)
+  exit 5
+}
+
+# A real boot leaves several processes behind (browser, gpu, renderer, host). One
+# lone process is the run-as-node failure, and no process means the launch died.
+for ($attempt = 0; $attempt -lt 60; $attempt++) {
   Start-Sleep -Milliseconds 500
-  if ((Get-AppProcesses).Count -gt 0) {
-    Write-Log 'the application is back'
+  $running = Get-AppProcesses
+  if ($running.Count -ge 2) {
+    Write-Log ('the application is back, ' + $running.Count + ' processes')
     exit 0
+  }
+  if ($attempt -eq 9) {
+    $started.Refresh()
+    if ($started.HasExited) {
+      Write-Log 'the launched process exited within 5s and opened no window'
+      break
+    }
   }
 }
 
-Write-Log 'the application did not come back; start it by hand'
+$left = Get-AppProcesses
+Write-Log ('the application did not come back; ' + $left.Count + ' process(es) carry the image. Start it by hand.')
 exit 4
 `
 

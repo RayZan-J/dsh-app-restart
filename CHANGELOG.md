@@ -20,6 +20,13 @@ Fixes the button never reaching the app.
 - The image path is compared with one slash spelling, and the close request goes
   to the oldest process carrying the image rather than to a parent id that may
   name an intermediate process.
+- **The relaunched app started in Electron's run-as-node mode.** The helper
+  inherits the Host's environment, which carries `ELECTRON_RUN_AS_NODE=1`, so the
+  image it started opened no window and exited within a second. The helper now
+  clears that variable before launching.
+- The helper reports "back" only once several processes carry the image, logs the
+  pid `Start-Process` returned, and says so explicitly when the launched process
+  exits without opening a window.
 - A refusal now shows the Host's explanation in the button tooltip instead of
   only the error code.
 
