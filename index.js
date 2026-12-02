@@ -25,7 +25,7 @@ import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 
-export const inject = ['webServer']
+export const inject = ['webServer', 'connection']
 
 /** Exact route the page posts to. */
 const ENDPOINT = '/app-restart/restart'
@@ -264,6 +264,20 @@ export function apply(ctx, _config) {
     try {
       if (request.method !== 'POST') {
         sendJson(response, 405, { ok: false, error: 'method-not-allowed' }, { allow: 'POST' })
+        return
+      }
+      // DSH's own admission gate: Host and Origin fences plus the signed browser
+      // credential this Host issued. The Desktop shell reaches this route through
+      // its protocol proxy, which forwards with that cookie and no Origin, so the
+      // button keeps working; any other page arriving here has no credential and
+      // is refused before the restart is scheduled.
+      const rejection = ctx.connection.requestRejection({ headers: request.headers })
+      if (rejection !== undefined) {
+        sendJson(response, rejection, {
+          ok: false,
+          error: 'not-admitted',
+          detail: 'the request carries no browser credential this Host issued',
+        })
         return
       }
       if (request.headers[GUARD_HEADER] !== '1') {

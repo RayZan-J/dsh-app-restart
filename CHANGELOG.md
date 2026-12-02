@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.2 — 2026-12-02
+
+Answers the market review note that this route took no DSH admission check.
+
+- **The route now runs DSH's own admission gate.** `POST /app-restart/restart`
+  calls `connection.requestRejection({ headers })` before it does anything a
+  restart would notice: the Host/Origin fences (which refuse DNS rebinding and
+  cross-site callers) plus the signed browser credential this Host issued. A
+  request without that credential is answered 401/403 with
+  `error: not-admitted`; nothing is scheduled.
+- The Desktop shell still works: its protocol proxy forwards the page's request
+  with the Host cookie attached and no Origin, which is exactly a request this
+  gate admits. The `x-app-restart` header and the loopback/origin comparison are
+  kept as defence in depth.
+- `engines.dsh` is now `>=0.2.2-rc.5`, the release that exposes
+  `connection.requestRejection`; older Hosts no longer claim this bundle.
+
 ## 0.1.1 — 2026-12-01
 
 Fixes the button never reaching the app.

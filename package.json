@@ -1,6 +1,6 @@
 {
   "name": "dsh-app-restart",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Restart the DeepSeek Harness desktop app from a Session-header button — no tray menu in the bottom-right corner.",
   "type": "module",
   "license": "MIT",
@@ -24,7 +24,7 @@
     "url": "https://github.com/RayZan-J/dsh-app-restart/issues"
   },
   "engines": {
-    "dsh": ">=0.2.0-rc.1"
+    "dsh": ">=0.2.2-rc.5"
   },
   "exports": {
     ".": "./index.js",
